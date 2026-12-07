@@ -869,7 +869,21 @@ mono_arch_create_sdb_trampoline (gboolean single_step, MonoTrampInfo **info, gbo
 
 	/* make ip point to the regs array, then restore everything, including pc. */
 	ARM_ADD_REG_IMM8 (code, ARMREG_IP, ARMREG_FP, MONO_STRUCT_OFFSET (MonoContext, regs));
+#ifndef __thumb2__
 	ARM_LDM (code, ARMREG_IP, 0xffff);
+#else
+	/*
+	 * Thumb-2 cannot load SP, or both LR and PC, with LDM.  Restore r0-r11,
+	 * release the frame only once the context has been read, and branch
+	 * through lr, which holds ctx.pc.  ip is a scratch register across calls.
+	 */
+	ARM_LDR_IMM (code, ARMREG_LR, ARMREG_IP, 4 * ARMREG_PC);
+	ARM_ORR_REG_IMM8 (code, ARMREG_LR, ARMREG_LR, 1);
+	ARM_LDM (code, ARMREG_IP, 0x0fff);
+	ARM_ADD_REG_IMM8 (code, ARMREG_SP, ARMREG_SP, frame_size);
+	ARM_BX (code, ARMREG_LR);
+#endif
+	g_assert ((code - buf) <= 96);
 
 	mono_arch_flush_icache (buf, GPTRDIFF_TO_INT (code - buf));
 	MONO_PROFILER_RAISE (jit_code_buffer, (buf, code - buf, MONO_PROFILER_CODE_BUFFER_HELPER, NULL));
