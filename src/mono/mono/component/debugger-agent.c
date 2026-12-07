@@ -1453,7 +1453,12 @@ transport_handshake (void)
                                  TCP_NODELAY,
                                  (char *) &flag,
                                  sizeof(int));
+#ifdef HOST_NUTTX
+		/* Meadow's debugger connection is a local socket, which has no TCP options. */
+		(void) result;
+#else
 		g_assert (result >= 0);
+#endif
 	}
 
 	set_keepalive ();
