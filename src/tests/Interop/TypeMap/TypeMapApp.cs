@@ -19,6 +19,7 @@ using DupType_MapString = Lib.AliasedName;
 [assembly: TypeMapAssemblyTarget<DuplicateTypeMapEntriesAcrossAssemblies>("TypeMapLib3")]
 
 [assembly: TypeMapAssemblyTarget<UnknownAssemblyReference>("DoesNotExist")]
+[assembly: TypeMapAssemblyTarget<BlobOnlyAttributeTypeNames>("TypeMapBlobOnlyLib")]
 
 [assembly: TypeMap<TypicalUseCase>("1", typeof(C1))]
 [assembly: TypeMap<TypicalUseCase>("2", typeof(S1))]
@@ -263,6 +264,70 @@ public class TypeMap
 
         Assert.Throws<FileNotFoundException>(() => TypeMapping.GetOrCreateExternalTypeMapping<UnknownAssemblyReference>());
         Assert.Throws<FileNotFoundException>(() => TypeMapping.GetOrCreateProxyTypeMapping<UnknownAssemblyReference>());
+    }
+
+    [Fact]
+    public static void Validate_MissingAssemblyTarget_DoesNotAffectGroupsWithoutTargets()
+    {
+        // Validates that groups without TypeMapAssemblyTarget attributes (like TypicalUseCase)
+        // still work correctly alongside groups with failing targets (like UnknownAssemblyReference).
+        // In R2R, groups without assembly targets must have their precached entry emitted so the
+        // runtime doesn't unnecessarily fall back to attribute scanning.
+        Console.WriteLine(nameof(Validate_MissingAssemblyTarget_DoesNotAffectGroupsWithoutTargets));
+
+        Assert.Throws<FileNotFoundException>(() => TypeMapping.GetOrCreateExternalTypeMapping<UnknownAssemblyReference>());
+
+        IReadOnlyDictionary<string, Type> externalMap = TypeMapping.GetOrCreateExternalTypeMapping<TypicalUseCase>();
+        Assert.Equal(typeof(C1), externalMap["1"]);
+        Assert.Equal(typeof(S1), externalMap["2"]);
+
+        IReadOnlyDictionary<Type, Type> proxyMap = TypeMapping.GetOrCreateProxyTypeMapping<TypicalUseCase>();
+        Assert.Equal(typeof(C1), proxyMap[new C1().GetType()]);
+        Assert.Equal(typeof(S1), proxyMap[((object)default(S1)).GetType()]);
+
+        // When running in R2R mode, verify the R2R image contains TypeMap sections.
+        // This confirms CrossGen2 correctly emitted entries for groups without
+        // TypeMapAssemblyTarget attributes alongside groups with failed targets.
+        string assemblyLocation = typeof(TypeMap).Assembly.Location;
+        if (!string.IsNullOrEmpty(assemblyLocation))
+        {
+            string r2rDumpFile = assemblyLocation + ".r2rdump";
+            if (File.Exists(r2rDumpFile))
+            {
+                string[] lines = File.ReadAllLines(r2rDumpFile);
+                bool hasExternalTypeMaps = false;
+                bool hasProxyTypeMaps = false;
+                bool hasTypeMapAssemblyTargets = false;
+                foreach (string line in lines)
+                {
+                    if (line.Contains("ExternalTypeMaps", StringComparison.Ordinal))
+                        hasExternalTypeMaps = true;
+                    if (line.Contains("ProxyTypeMaps", StringComparison.Ordinal))
+                        hasProxyTypeMaps = true;
+                    if (line.Contains("TypeMapAssemblyTargets", StringComparison.Ordinal))
+                        hasTypeMapAssemblyTargets = true;
+                }
+                Assert.True(hasExternalTypeMaps, "R2R image should contain ExternalTypeMaps section");
+                Assert.True(hasProxyTypeMaps, "R2R image should contain ProxyTypeMaps section");
+                Assert.True(hasTypeMapAssemblyTargets, "R2R image should contain TypeMapAssemblyTargets section");
+            }
+        }
+    }
+
+    [Fact]
+    public static void Validate_BlobOnlyAttributeTypeNames()
+    {
+        Console.WriteLine(nameof(Validate_BlobOnlyAttributeTypeNames));
+
+        IReadOnlyDictionary<string, Type> externalMap = TypeMapping.GetOrCreateExternalTypeMapping<BlobOnlyAttributeTypeNames>();
+        Assert.Equal(typeof(C1), externalMap["blob_only_c1"]);
+        Assert.Equal(typeof(S1), externalMap["blob_only_s1"]);
+        Assert.Equal(typeof(Lib5Type1), externalMap["lib5_type1"]);
+
+        IReadOnlyDictionary<Type, Type> proxyMap = TypeMapping.GetOrCreateProxyTypeMapping<BlobOnlyAttributeTypeNames>();
+        Assert.Equal(typeof(S1), proxyMap[typeof(C1)]);
+        Assert.Equal(typeof(C1), proxyMap[typeof(S1)]);
+        Assert.Equal(typeof(Lib5Proxy1), proxyMap[new Lib5Type1().GetType()]);
     }
 
     [Fact]

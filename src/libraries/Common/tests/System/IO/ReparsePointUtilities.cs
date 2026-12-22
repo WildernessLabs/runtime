@@ -114,7 +114,7 @@ public static partial class MountHelper
         }
         else
         {
-            hardLinkProcess.StartInfo.FileName = "/bin/ln";
+            hardLinkProcess.StartInfo.FileName = LnPath;
             hardLinkProcess.StartInfo.Arguments = string.Format("\"{0}\" \"{1}\"", targetPath, linkPath);
         }
         hardLinkProcess.StartInfo.UseShellExecute = false;
@@ -154,7 +154,7 @@ public static partial class MountHelper
         }
         else
         {
-            symLinkProcess.StartInfo.FileName = "/bin/ln";
+            symLinkProcess.StartInfo.FileName = LnPath;
             symLinkProcess.StartInfo.Arguments = string.Format("-s \"{0}\" \"{1}\"", targetPath, linkPath);
         }
         symLinkProcess.StartInfo.UseShellExecute = false;
@@ -166,6 +166,14 @@ public static partial class MountHelper
 
         return symLinkProcess.ExitCode == 0;
     }
+
+    // Android versions before 10 have no /bin; command-line tools are under /system/bin.
+    private static string LnPath =>
+#if NETFRAMEWORK
+        "/bin/ln";
+#else
+        OperatingSystem.IsAndroid() ? "/system/bin/ln" : "/bin/ln";
+#endif
 
     private static bool IsProcessStartSupported()
     {
@@ -243,7 +251,7 @@ public static partial class MountHelper
         Task.Delay(100).Wait(); // adding sleep for the file system to settle down so that reparse point mounting works
     }
 
-    public static void Unmount(string mountPoint)
+    public static void Unmount(string mountPoint, bool deleteDirectory = false)
     {
         if (mountPoint[mountPoint.Length - 1] != Path.DirectorySeparatorChar)
             mountPoint += Path.DirectorySeparatorChar;
@@ -251,7 +259,21 @@ public static partial class MountHelper
 
         bool r = DeleteVolumeMountPoint(mountPoint);
         if (!r)
-            throw new Exception(string.Format("Win32 error: {0}", Marshal.GetLastWin32Error()));
+        {
+            int error = Marshal.GetLastWin32Error();
+            // Ignore expected cleanup errors: 4390 (ERROR_NOT_A_REPARSE_POINT),
+            // 3 (ERROR_PATH_NOT_FOUND), 2 (ERROR_FILE_NOT_FOUND)
+            if (error != 4390 && error != 3 && error != 2)
+                throw new Exception(string.Format("Win32 error: {0}", error));
+            Console.WriteLine(string.Format("Ignoring expected Win32 error {0} while unmounting {1}", error, mountPoint));
+        }
+
+        if (deleteDirectory)
+        {
+            string dirPath = mountPoint.TrimEnd(Path.DirectorySeparatorChar);
+            if (Directory.Exists(dirPath))
+                Directory.Delete(dirPath, recursive: true);
+        }
     }
 
     private static ProcessStartInfo CreateProcessStartInfo(string fileName, params string[] arguments)

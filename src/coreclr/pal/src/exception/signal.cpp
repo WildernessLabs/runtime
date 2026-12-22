@@ -2,19 +2,11 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 /*++
-
-
-
 Module Name:
-
     exception/signal.cpp
 
 Abstract:
-
     Signal handler implementation (map signals to exceptions)
-
-
-
 --*/
 
 #include "pal/dbgmsg.h"
@@ -324,9 +316,6 @@ void SEHCleanupSignals(bool isChildProcess)
         if (g_registered_signal_handlers)
         {
             restore_signal(SIGILL, &g_previous_sigill);
-#if !HAVE_MACH_EXCEPTIONS
-            restore_signal(SIGTRAP, &g_previous_sigtrap);
-#endif
             restore_signal(SIGFPE, &g_previous_sigfpe);
             restore_signal(SIGBUS, &g_previous_sigbus);
             restore_signal(SIGSEGV, &g_previous_sigsegv);
@@ -347,10 +336,21 @@ void SEHCleanupSignals(bool isChildProcess)
         }
     }
 
-    // Restore only the SIGABRT so that abort that ends up the process can actually end it
+    // Restore only the signals that abort() may use to end the process. The other
+    // hardware exception handlers stay installed so that threads that crash
+    // concurrently still go through them.
     if (g_registered_signal_handlers)
     {
         restore_signal(SIGABRT, &g_previous_sigabrt);
+#if !HAVE_MACH_EXCEPTIONS
+        // If SIGABRT doesn't end the process, glibc abort() falls back to a trap
+        // instruction. That happens when the process is PID 1, because the kernel
+        // drops SIGABRT for init when it has the default disposition. On architectures
+        // where that instruction raises SIGTRAP (arm64, loongarch64, riscv64), our
+        // handler would return to it and loop forever. With the original handler
+        // restored, the kernel ends the process.
+        restore_signal(SIGTRAP, &g_previous_sigtrap);
+#endif
     }
 }
 
@@ -379,7 +379,15 @@ bool IsRunningOnAlternateStack(void *context)
     {
         // Note: WSL doesn't return the alternate signal ranges in the uc_stack (the whole structure is zeroed no
         // matter whether the code is running on an alternate stack or not). So the check would always fail on WSL.
+#ifdef TARGET_OPENBSD
+        // OpenBSD's ucontext_t (struct sigcontext) doesn't carry the signal stack,
+        // so query the currently installed alternate stack directly.
+        stack_t signalStackStorage;
+        stack_t *signalStack = &signalStackStorage;
+        sigaltstack(NULL, signalStack);
+#else
         stack_t *signalStack = &((native_context_t *)context)->uc_stack;
+#endif
         // Check if the signalStack local variable address is within the alternate stack range. If it is not,
         // then either the alternate stack was not installed at all or the current method is not running on it.
         void* alternateStackEnd = (char *)signalStack->ss_sp + signalStack->ss_size;
@@ -448,10 +456,12 @@ static void invoke_previous_action(struct sigaction* action, int code, siginfo_t
     {
         if (signalRestarts)
         {
-            // Shutdown and create the core dump before we restore the signal to the default handler.
+            // Shutdown, log the managed callstack (if a host callback is registered),
+            // and create the core dump before we restore the signal to the default handler.
             PROCNotifyProcessShutdown(IsRunningOnAlternateStack(context));
 
-            PROCCreateCrashDumpIfEnabled(code, siginfo, context, true);
+            PROCLogManagedCallstackForSignal(code);
+            PROCCreateCrashDumpIfEnabled(code, siginfo, context, CrashDumpSerialize_WaitInfinite);
 
             // Restore the original and restart h/w exception.
             restore_signal(code, action);
@@ -473,7 +483,7 @@ static void invoke_previous_action(struct sigaction* action, int code, siginfo_t
         PROCNotifyProcessShutdown(IsRunningOnAlternateStack(context));
 
         PROCLogManagedCallstackForSignal(code);
-        PROCCreateCrashDumpIfEnabled(code, siginfo, context, true);
+        PROCCreateCrashDumpIfEnabled(code, siginfo, context, CrashDumpSerialize_WaitInfinite);
     }
 
     if (IsSaSigInfo(action))
@@ -494,7 +504,7 @@ static void invoke_previous_action(struct sigaction* action, int code, siginfo_t
         PROCNotifyProcessShutdown(IsRunningOnAlternateStack(context));
 
         PROCLogManagedCallstackForSignal(code);
-        PROCCreateCrashDumpIfEnabled(code, siginfo, context, true);
+        PROCCreateCrashDumpIfEnabled(code, siginfo, context, CrashDumpSerialize_WaitInfinite);
     }
 }
 
@@ -885,7 +895,7 @@ static void sigterm_handler(int code, siginfo_t *siginfo, void *context)
         if (enableDumpOnSigTerm.IsSet() && enableDumpOnSigTerm.TryAsInteger(10, val) && val == 1)
         {
             PROCLogManagedCallstackForSignal(code);
-            PROCCreateCrashDumpIfEnabled(code, siginfo, context, false);
+            PROCCreateCrashDumpIfEnabled(code, siginfo, context, CrashDumpSerialize_None);
         }
     }
 
@@ -970,20 +980,21 @@ static void inject_activation_handler(int code, siginfo_t *siginfo, void *contex
             CONTEXTToNativeContext(&winContext, ucontext);
         }
     }
-
-    // Call the original handler when it is not ignored or default (terminate).
-    if (g_previous_activation.sa_flags & SA_SIGINFO)
-    {
-        _ASSERTE(g_previous_activation.sa_sigaction != NULL);
-        g_previous_activation.sa_sigaction(code, siginfo, context);
-    }
     else
     {
-        if (g_previous_activation.sa_handler != SIG_IGN &&
-            g_previous_activation.sa_handler != SIG_DFL)
+        // Call the original handler when it is not ignored or default (terminate).
+        if (!IsSigDfl(&g_previous_activation) && !IsSigIgn(&g_previous_activation))
         {
-            _ASSERTE(g_previous_activation.sa_handler != NULL);
-            g_previous_activation.sa_handler(code);
+            if (IsSaSigInfo(&g_previous_activation))
+            {
+                _ASSERTE(g_previous_activation.sa_sigaction != NULL);
+                g_previous_activation.sa_sigaction(code, siginfo, context);
+            }
+            else
+            {
+                _ASSERTE(g_previous_activation.sa_handler != NULL);
+                g_previous_activation.sa_handler(code);
+            }
         }
     }
 }

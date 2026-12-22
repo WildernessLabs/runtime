@@ -30,8 +30,8 @@ char** SystemNative_GetEnviron(void)
 #endif
 }
 
-void SystemNative_FreeEnviron(char** envp)
+void SystemNative_FreeEnviron(char** environment)
 {
     // no op
-    (void)envp;
+    (void)environment;
 }

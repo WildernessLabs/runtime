@@ -68,12 +68,10 @@ namespace System.Threading
 
         [Obsolete("This overload is not safe and has been deprecated. Use Pack(IOCompletionCallback?, object?) instead.")]
         [CLSCompliant(false)]
-        [RequiresUnsafe]
         public NativeOverlapped* Pack(IOCompletionCallback? iocb)
             => Pack(iocb, null);
 
         [CLSCompliant(false)]
-        [RequiresUnsafe]
         public NativeOverlapped* Pack(IOCompletionCallback? iocb, object? userData)
         {
             if (_pNativeOverlapped != null)
@@ -95,12 +93,10 @@ namespace System.Threading
 
         [Obsolete("This overload is not safe and has been deprecated. Use UnsafePack(IOCompletionCallback?, object?) instead.")]
         [CLSCompliant(false)]
-        [RequiresUnsafe]
         public NativeOverlapped* UnsafePack(IOCompletionCallback? iocb)
             => UnsafePack(iocb, null);
 
         [CLSCompliant(false)]
-        [RequiresUnsafe]
         public NativeOverlapped* UnsafePack(IOCompletionCallback? iocb, object? userData)
         {
             if (_pNativeOverlapped != null)
@@ -116,7 +112,6 @@ namespace System.Threading
         *  Unpins the native Overlapped struct
         ====================================================================*/
         [CLSCompliant(false)]
-        [RequiresUnsafe]
         public static Overlapped Unpack(NativeOverlapped* nativeOverlappedPtr)
         {
             ArgumentNullException.ThrowIfNull(nativeOverlappedPtr);
@@ -125,7 +120,6 @@ namespace System.Threading
         }
 
         [CLSCompliant(false)]
-        [RequiresUnsafe]
         public static void Free(NativeOverlapped* nativeOverlappedPtr)
         {
             ArgumentNullException.ThrowIfNull(nativeOverlappedPtr);
@@ -134,7 +128,6 @@ namespace System.Threading
             FreeNativeOverlapped(nativeOverlappedPtr);
         }
 
-        [RequiresUnsafe]
         private NativeOverlapped* AllocateNativeOverlapped(object? userData)
         {
             NativeOverlapped* pNativeOverlapped = null;
@@ -210,7 +203,6 @@ namespace System.Threading
             }
         }
 
-        [RequiresUnsafe]
         internal static void FreeNativeOverlapped(NativeOverlapped* pNativeOverlapped)
         {
             nuint handleCount = GCHandleCountRef(pNativeOverlapped);
@@ -224,15 +216,12 @@ namespace System.Threading
         //
         // The NativeOverlapped structure is followed by GC handle count and inline array of GC handles
         //
-        [RequiresUnsafe]
         private static ref nuint GCHandleCountRef(NativeOverlapped* pNativeOverlapped)
             => ref *(nuint*)(pNativeOverlapped + 1);
 
-        [RequiresUnsafe]
         private static ref GCHandle GCHandleRef(NativeOverlapped* pNativeOverlapped, nuint index)
             => ref *((GCHandle*)((nuint*)(pNativeOverlapped + 1) + 1) + index);
 
-        [RequiresUnsafe]
         internal static Overlapped GetOverlappedFromNative(NativeOverlapped* pNativeOverlapped)
         {
             object? target = GCHandleRef(pNativeOverlapped, 0).Target;

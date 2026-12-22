@@ -33,7 +33,7 @@ namespace System.Text.Json.Serialization.Metadata
             get
             {
                 Debug.Assert(IsConfigured);
-                return _parameterCache != null;
+                return _parameterCache is not null;
             }
         }
 
@@ -158,7 +158,8 @@ namespace System.Text.Json.Serialization.Metadata
             // inclusion to the UTF-8 cache once deserialization is complete.
 
             ref PropertyRefCacheBuilder? cacheBuilder = ref frame.PropertyRefCacheBuilder;
-            if ((cacheBuilder?.TotalCount ?? utf8PropertyCache.Length) < PropertyRefCacheBuilder.MaxCapacity)
+            if ((info is not null || propertyName.Length <= PropertyRefCacheBuilder.MaxUnmappedPropertyNameLength) &&
+                (cacheBuilder?.TotalCount ?? utf8PropertyCache.Length) < PropertyRefCacheBuilder.MaxCapacity)
             {
                 (cacheBuilder ??= new(utf8PropertyCache)).TryAdd(new(key, info, utf8PropertyName));
             }
@@ -181,7 +182,7 @@ namespace System.Text.Json.Serialization.Metadata
             {
                 PropertyRef[] newCache = cacheBuilder.ToArray();
                 Debug.Assert(newCache.Length <= PropertyRefCacheBuilder.MaxCapacity);
-                _utf8PropertyCache = cacheBuilder.ToArray();
+                _utf8PropertyCache = newCache;
             }
 
             frame.PropertyRefCacheBuilder = null;

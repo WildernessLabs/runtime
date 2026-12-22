@@ -165,6 +165,216 @@ namespace System.Text.Json.Serialization.Tests
             JsonSerializer.Deserialize<SimpleTestClass>(json, options);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        [InlineData(7)]
+        public static void PropertyCache_NamesWithSameKeyButDifferentLength_AreDistinct(int shortNameLength)
+        {
+            string shortName = new('a', shortNameLength);
+            string longName =
+                shortName +
+                new string('\0', 7 - shortNameLength) +
+                new string('b', 249 + shortNameLength);
+
+            Assert.Equal(256, longName.Length - shortName.Length);
+
+            var options = new JsonSerializerOptions
+            {
+                TypeInfoResolver = new DefaultJsonTypeInfoResolver
+                {
+                    Modifiers =
+                    {
+                        // Customize the name so the theory can exercise every length with one POCO type.
+                        typeInfo =>
+                        {
+                            if (typeInfo.Type == typeof(PropertyKeyLengthPoco))
+                            {
+                                typeInfo.Properties[0].Name = shortName;
+                            }
+                        }
+                    }
+                }
+            };
+
+            string json = JsonSerializer.Serialize(new Dictionary<string, string> { [longName] = "42" });
+            Assert.Null(JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+
+            json = JsonSerializer.Serialize(new Dictionary<string, string> { [shortName] = "42" });
+            Assert.Equal("42", JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+        }
+
+        private class PropertyKeyLengthPoco
+        {
+            // The declared name is irrelevant because the resolver replaces it.
+            public string Value { get; set; }
+        }
+
+        [Theory]
+        [InlineData(0, 256, false, true)]
+        [InlineData(5, 0, false, true)]
+        [InlineData(5, 256, false, true)]
+        [InlineData(5, 257, false, false)]
+        [InlineData(5, 256, true, true)]
+        [InlineData(5, 257, true, false)]
+        [InlineData(512, 256, false, true)]
+        [InlineData(512, 257, false, false)]
+        [InlineData(512, 256, true, true)]
+        [InlineData(512, 257, true, false)]
+        [InlineData(5, 65536, false, false)]
+        [InlineData(5, 65536, true, false)]
+        public static void PropertyCache_UnmappedNames_AreBounded(
+            int declaredNameLength, int unmappedNameLength, bool caseInsensitive, bool expectedCached)
+        {
+            string declaredName = new('a', declaredNameLength);
+            string unmappedName = new('b', unmappedNameLength);
+            JsonSerializerOptions options = CreatePropertyNameOptions(declaredName, caseInsensitive);
+            string json = JsonSerializer.Serialize(new Dictionary<string, string> { [unmappedName] = "42" });
+
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Null(JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+                Array cache = GetUtf8PropertyCache(options.GetTypeInfo(typeof(PropertyKeyLengthPoco)));
+                Assert.Equal(expectedCached ? 1 : 0, cache.Length);
+            }
+
+            json = JsonSerializer.Serialize(new Dictionary<string, string> { [declaredName] = "42" });
+            Assert.Equal("42", JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+            Assert.Equal(expectedCached ? 2 : 1, GetUtf8PropertyCache(options.GetTypeInfo(typeof(PropertyKeyLengthPoco))).Length);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public static void PropertyCache_LongUnmappedNames_DoNotAccumulate(bool caseInsensitive)
+        {
+            JsonSerializerOptions options = CreatePropertyNameOptions(nameof(PropertyKeyLengthPoco.Value), caseInsensitive);
+            string prefix = new('a', 509);
+
+            for (int i = 0; i < 100; i++)
+            {
+                string unmappedName = prefix + i.ToString("D3");
+                string json = JsonSerializer.Serialize(new Dictionary<string, string>
+                {
+                    [nameof(PropertyKeyLengthPoco.Value)] = "42",
+                    [unmappedName] = "ignored"
+                });
+
+                Assert.Equal("42", JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+            }
+
+            Assert.Single(GetUtf8PropertyCache(options.GetTypeInfo(typeof(PropertyKeyLengthPoco))).Cast<object>());
+        }
+
+        [Theory]
+        [InlineData('b', 255, true)]
+        [InlineData('b', 256, true)]
+        [InlineData('b', 257, false)]
+        [InlineData('\u00E9', 127, true)]
+        [InlineData('\u00E9', 128, true)]
+        [InlineData('\u00E9', 129, false)]
+        [InlineData('\0', 255, true)]
+        [InlineData('\0', 256, true)]
+        [InlineData('\0', 257, false)]
+        public static void PropertyCache_UnmappedNameBound_UsesUnescapedUtf8(
+            char character, int nameLength, bool expectedCached)
+        {
+            string unmappedName = new(character, nameLength);
+            JsonSerializerOptions options = CreatePropertyNameOptions(nameof(PropertyKeyLengthPoco.Value), caseInsensitive: false);
+            string json = JsonSerializer.Serialize(new Dictionary<string, string> { [unmappedName] = "42" });
+
+            Assert.Null(JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+            Assert.Equal(expectedCached ? 1 : 0, GetUtf8PropertyCache(options.GetTypeInfo(typeof(PropertyKeyLengthPoco))).Length);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public static void PropertyCache_LongDeclaredNames_AreNotCapped(bool caseInsensitive)
+        {
+            string declaredName = new('a', 512);
+            string incomingName = caseInsensitive ? declaredName.ToUpperInvariant() : declaredName;
+            JsonSerializerOptions options = CreatePropertyNameOptions(declaredName, caseInsensitive);
+            string json = JsonSerializer.Serialize(new Dictionary<string, string> { [incomingName] = "42" });
+
+            Assert.Equal("42", JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+            Assert.Single(GetUtf8PropertyCache(options.GetTypeInfo(typeof(PropertyKeyLengthPoco))).Cast<object>());
+            Assert.Equal("42", JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options).Value);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public static async Task PropertyCache_LongUnmappedNames_PreserveExtensionData(bool async)
+        {
+            string propertyName = new('a', 1024);
+            string json = JsonSerializer.Serialize(new Dictionary<string, int> { [propertyName] = 42 });
+            var options = new JsonSerializerOptions { DefaultBufferSize = 16 };
+
+            PropertyCacheExtensionPoco result;
+            if (async)
+            {
+                using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+                result = await JsonSerializer.DeserializeAsync<PropertyCacheExtensionPoco>(stream, options);
+            }
+            else
+            {
+                result = JsonSerializer.Deserialize<PropertyCacheExtensionPoco>(json, options);
+            }
+
+            Assert.Equal(42, result.Data[propertyName].GetInt32());
+            Assert.Equal(0, GetUtf8PropertyCache(options.GetTypeInfo(typeof(PropertyCacheExtensionPoco))).Length);
+        }
+
+        [Fact]
+        public static void PropertyCache_LongUnmappedNames_PreserveErrorPaths()
+        {
+            string propertyName = new('a', 1024);
+            string json = JsonSerializer.Serialize(new Dictionary<string, int> { [propertyName] = 42 });
+            var options = new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+
+            JsonException exception = Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<PropertyKeyLengthPoco>(json, options));
+            Assert.Equal("$." + propertyName, exception.Path);
+            Assert.Contains(propertyName, exception.Message);
+        }
+
+        private class PropertyCacheExtensionPoco
+        {
+            [JsonExtensionData]
+            public Dictionary<string, JsonElement> Data { get; set; }
+        }
+
+        private static JsonSerializerOptions CreatePropertyNameOptions(string propertyName, bool caseInsensitive)
+            => new()
+            {
+                PropertyNameCaseInsensitive = caseInsensitive,
+                TypeInfoResolver = new DefaultJsonTypeInfoResolver
+                {
+                    Modifiers =
+                    {
+                        typeInfo =>
+                        {
+                            if (typeInfo.Type == typeof(PropertyKeyLengthPoco))
+                            {
+                                typeInfo.Properties[0].Name = propertyName;
+                            }
+                        }
+                    }
+                }
+            };
+
+        private static Array GetUtf8PropertyCache(JsonTypeInfo typeInfo)
+        {
+            FieldInfo cacheField = typeof(JsonTypeInfo).GetField("_utf8PropertyCache", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(cacheField);
+            return (Array)cacheField.GetValue(typeInfo);
+        }
+
         // Use a common options instance to encourage additional metadata collisions across types. Also since
         // this options is not the default options instance the tests will not use previously cached metadata.
         private static JsonSerializerOptions s_options = new JsonSerializerOptions { IncludeFields = true };
@@ -384,6 +594,7 @@ namespace System.Text.Json.Serialization.Tests
                 yield return (GetProp(nameof(JsonSerializerOptions.ReferenceHandler)), ReferenceHandler.Preserve);
                 yield return (GetProp(nameof(JsonSerializerOptions.TypeInfoResolver)), new DefaultJsonTypeInfoResolver());
                 yield return (GetProp(nameof(JsonSerializerOptions.AllowDuplicateProperties)), false /* true is default */);
+                yield return (GetProp(nameof(JsonSerializerOptions.InferClosedTypePolymorphism)), true);
 
                 static PropertyInfo GetProp(string name)
                 {

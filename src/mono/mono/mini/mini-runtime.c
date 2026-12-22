@@ -2482,6 +2482,17 @@ unregister_method_for_compile (MonoMethod *method)
 	unlock_compilation_data ();
 }
 
+char*
+mini_get_runtime_async_error_message (MonoMethod *method, gboolean aot)
+{
+	MonoImage *image = m_class_get_image (method->klass);
+	char *method_name = mono_method_get_full_name (method);
+	char *message = g_strdup_printf ("Mono does not support runtime-async method '%s' in assembly '%s'%s. Rebuild the assembly without runtime-async.",
+		method_name, image->assembly_name ? image->assembly_name : image->name, aot ? " (compiled with Mono AOT)" : "");
+	g_free (method_name);
+	return message;
+}
+
 static MonoJitInfo*
 create_jit_info_for_trampoline (MonoMethod *wrapper, MonoTrampInfo *info)
 {
@@ -2675,10 +2686,9 @@ compile_special (MonoMethod *method, MonoError *error)
 
 	gboolean has_header = mono_method_metadata_has_header (method);
 	if (G_UNLIKELY (!has_header)) {
-		char *member_name = NULL;
-		int accessor_kind = -1;
-		if (mono_method_get_unsafe_accessor_attr_data (method, &accessor_kind, &member_name, error)) {
-			MonoMethod *wrapper = mono_marshal_get_unsafe_accessor_wrapper (method, (MonoUnsafeAccessorKind)accessor_kind, member_name);
+		MonoMethod *wrapper = mini_replace_generated_method (method, error);
+		return_val_if_nok (error, NULL);
+		if (wrapper) {
 			gpointer compiled_wrapper = mono_jit_compile_method_jit_only (wrapper, error);
 			return_val_if_nok (error, NULL);
 			code = mono_get_addr_from_ftnptr (compiled_wrapper);
@@ -3126,6 +3136,14 @@ mono_jit_search_all_backends_for_jit_info (MonoMethod *method, MonoJitInfo **out
 	*out_ji = ji;
 
 	return code;
+}
+
+static gpointer
+get_method_code_start (MonoMethod *method)
+{
+	MonoJitInfo *ji = NULL;
+	gpointer code = mono_jit_search_all_backends_for_jit_info (method, &ji);
+	return ji ? mono_jit_info_get_code_start (ji) : code;
 }
 
 gpointer
@@ -4730,6 +4748,7 @@ mini_init (const char *filename)
 	callbacks.get_weak_field_indexes = mono_aot_get_weak_field_indexes;
 #endif
 	callbacks.find_jit_info_in_aot = mono_aot_find_jit_info;
+	callbacks.get_method_code_start = get_method_code_start;
 	callbacks.metadata_update_published = mini_invalidate_transformed_interp_methods;
 	callbacks.interp_jit_info_foreach = mini_interp_jit_info_foreach;
 	callbacks.interp_sufficient_stack = mini_interp_sufficient_stack;
@@ -5119,6 +5138,7 @@ register_icalls (void)
 	register_icall (mono_helper_ldstr, mono_icall_sig_object_ptr_int, FALSE);
 	register_icall (mono_helper_ldstr_mscorlib, mono_icall_sig_object_int, FALSE);
 	register_icall (mono_helper_newobj_mscorlib, mono_icall_sig_object_int, FALSE);
+	register_icall (mono_helper_box_nullable, mono_icall_sig_object_ptr_ptr, FALSE);
 	register_icall (mono_value_copy_internal, mono_icall_sig_void_ptr_ptr_ptr, FALSE);
 	register_icall (mono_object_castclass_unbox, mono_icall_sig_object_object_ptr, FALSE);
 	register_icall (mono_break, mono_icall_sig_void, TRUE);
