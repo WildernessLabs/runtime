@@ -1,7 +1,10 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-#if TARGET_LINUX
+#if TARGET_NUTTX
+// NuttX builds use the Linux sources, but NuttX has no futex: use the monitor (condvar+mutex).
+#define USE_MONITOR
+#elif TARGET_LINUX
 // use OS-provided compare-and-wait API.
 #define USE_FUTEX
 #elif TARGET_WINDOWS
