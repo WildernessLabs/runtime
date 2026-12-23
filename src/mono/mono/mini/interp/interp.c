@@ -444,6 +444,10 @@ interp_free_context (gpointer ctx)
 	/* Prevent interp_mark_stack from trying to scan the data_stack, before freeing it */
 	context->stack_start = NULL;
 	mono_compiler_barrier ();
+	if (context->no_ref_slots) {
+		mono_vfree (context->no_ref_slots, INTERP_STACK_SIZE / (8 * sizeof (gpointer)), MONO_MEM_ACCOUNT_INTERP_STACK);
+		context->no_ref_slots = NULL;
+	}
 	frame_data_allocator_free (&context->data_stack);
 	g_free (context);
 }
