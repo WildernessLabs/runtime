@@ -1608,7 +1608,9 @@ mono_thread_info_get_stack_bounds (guint8 **staddr, size_t *stsize)
 	/* Sanity check the result */
 	g_assert ((current > *staddr) && (current < *staddr + *stsize));
 
-#ifndef TARGET_WASM
+	/* NuttX thread stacks come from the heap and are not page aligned.  Rounding staddr down
+	 * without increasing stsize puts stack_end below the frames at the top of the stack. */
+#if !defined (TARGET_WASM) && !defined (HOST_NUTTX)
 	/* When running under emacs, sometimes staddr is not aligned to a page size */
 	*staddr = (guint8*)((gssize)*staddr & ~(mono_pagesize () - 1));
 #endif
