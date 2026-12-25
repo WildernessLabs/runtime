@@ -349,11 +349,17 @@ elseif(HOST_NUTTX)
   set(HAVE_ERRNO_H 1)
   set(HAVE_PTHREAD_KILL 1)
   set(HAVE_PTHREAD_ATTR_SETSTACKSIZE 1)
-  set(HAVE_PTHREAD_GETNAME_NP 0)
-  set(HAVE_PTHREAD_SETNAME_NP 0)
+  # NuttX 12 has pthread_setname_np/pthread_getname_np (prctl PR_SET_NAME_EXT);
+  # Meadow.OS sets CONFIG_TASK_NAME_SIZE=64, so runtime threads get their names
+  # (Finalizer, .NET TP Worker, ...) in the task list and in crash dumps.
+  set(HAVE_PTHREAD_GETNAME_NP 1)
+  set(HAVE_PTHREAD_SETNAME_NP 1)
   set(HAVE_SYSCONF 1)
   set(HAVE_MKSTEMP 1)
-  set(HAVE_STRERROR_R 0)
+  set(HAVE_MKDTEMP 1)
+  # NuttX 12 has the POSIX strerror_r (Meadow.OS sets CONFIG_LIBC_STRERROR=y),
+  # so g_strerror gives the error text instead of "Error code 'N'".
+  set(HAVE_STRERROR_R 1)
   set(HAVE_GETRUSAGE 0)
   set(HAVE_POLL_H 1)
   set(HAVE_POLL 1)
