@@ -1,0 +1,15 @@
+<linker>
+  <!-- The NuttX runtime is built with DISABLE_SIMD, so no vector size is accelerated. Without these,
+       the JIT inlines the software fallbacks of vectorized methods and can run out of memory. -->
+  <assembly fullname="System.Private.CoreLib">
+    <type fullname="System.Runtime.Intrinsics.Vector64">
+      <method signature="System.Boolean get_IsHardwareAccelerated()" body="stub" value="false" />
+    </type>
+    <type fullname="System.Runtime.Intrinsics.Vector128">
+      <method signature="System.Boolean get_IsHardwareAccelerated()" body="stub" value="false" />
+    </type>
+    <type fullname="System.Numerics.Vector">
+      <method signature="System.Boolean get_IsHardwareAccelerated()" body="stub" value="false" />
+    </type>
+  </assembly>
+</linker>

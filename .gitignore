@@ -221,6 +221,13 @@ browse.VC.db
 **/.vscode/**
 !**/.vscode/c_cpp_properties.json
 
+# C# Dev Kit language server caches
+*.lscache
+
+# Dump files
+*.dmp
+*.dump
+
 ### MonoDevelop ###
 *.userprefs
 
@@ -374,3 +381,6 @@ test:.cs
 *.testResults.xml
 *.testStats.csv
 src/mono/build-nuttx-*/
+
+# Copilot CLI local configuration
+.github/copilot/settings.local.json

@@ -3,6 +3,7 @@
 
 #include "createdump.h"
 #include "specialthreadinfo.h"
+#include <sys/sysctl.h>
 
 extern int g_readProcessMemoryResult;
 
@@ -16,10 +17,24 @@ DumpWriter::WriteDump()
 
     BuildThreadLoadCommands();
 
+    BuildAddressableBitsNote();
+
+    BuildProcessMetadataNote();
+
     uint64_t fileOffset = 0;
     if (!WriteHeader(&fileOffset)) {
         return false;
     }
+
+    // LC_NOTE payloads follow the load commands in the order the notes are written
+    if (m_hasAddressableBitsNote)
+    {
+        m_addressableBitsNote.offset = fileOffset;
+        fileOffset += m_addressableBitsNote.size;
+    }
+
+    m_processMetadataNote.offset = fileOffset;
+    fileOffset += m_processMetadataNote.size;
 
     TRACE("Writing %zd thread commands to core file\n", m_threadLoadCommands.size());
 
@@ -54,11 +69,27 @@ DumpWriter::WriteDump()
         }
     }
 
+    // Write the LC_NOTE commands as the final load commands, followed by their payloads
+    if (m_hasAddressableBitsNote &&
+        !WriteData(&m_addressableBitsNote, m_addressableBitsNote.cmdsize)) {
+        return false;
+    }
+    if (!WriteData(&m_processMetadataNote, m_processMetadataNote.cmdsize)) {
+        return false;
+    }
+    if (m_hasAddressableBitsNote &&
+        !WriteData(&m_addressableBits, sizeof(m_addressableBits))) {
+        return false;
+    }
+    if (!WriteData(m_processMetadata.data(), m_processMetadata.size())) {
+        return false;
+    }
+
     // Write any segment alignment required to the core file
     if (alignment > 0)
     {
         if (alignment > sizeof(m_tempBuffer)) {
-            printf_error("Internal error: segment alignment %llu > sizeof(m_tempBuffer)\n", alignment);
+            printf_error("Internal error: segment alignment %" PRIu64 " > sizeof(m_tempBuffer)\n", alignment);
             return false;
         }
         memset(m_tempBuffer, 0, alignment);
@@ -85,6 +116,70 @@ ConvertFlags(uint32_t flags)
         prot |= VM_PROT_EXECUTE;
     }
     return prot;
+}
+
+void
+DumpWriter::BuildAddressableBitsNote()
+{
+#if defined(HOST_ARM64)
+    // arm64e system libraries sign return addresses with pointer authentication. Without
+    // this note, LLDB only strips the top byte and can't unwind through signed frames.
+    // Use the same source as debugserver for the number of valid address bits.
+    uint32_t addressBits = 0;
+    size_t length = sizeof(addressBits);
+    if (sysctlbyname("machdep.virtual_address_size", &addressBits, &length, nullptr, 0) != 0)
+    {
+        TRACE("sysctlbyname(machdep.virtual_address_size) FAILED %s (%d)\n", strerror(errno), errno);
+        return;
+    }
+    if (length != sizeof(addressBits) || addressBits == 0 || addressBits >= 64)
+    {
+        TRACE("sysctlbyname(machdep.virtual_address_size) returned unexpected value %u (length %zu)\n",
+            addressBits, length);
+        return;
+    }
+
+    m_addressableBits.version = 4;
+    m_addressableBits.lowAddressBits = addressBits;
+    m_addressableBits.highAddressBits = addressBits;
+    m_addressableBits.reserved = 0;
+
+    m_addressableBitsNote.cmd = LC_NOTE;
+    m_addressableBitsNote.cmdsize = sizeof(note_command);
+    static_assert(sizeof(AddressableBitsPayload) == 16);
+    static_assert(sizeof(m_addressableBitsNote.data_owner) > sizeof("addrable bits") - 1);
+    memset(m_addressableBitsNote.data_owner, 0, sizeof(m_addressableBitsNote.data_owner));
+    memcpy(m_addressableBitsNote.data_owner, "addrable bits", sizeof("addrable bits") - 1);
+    m_addressableBitsNote.size = sizeof(m_addressableBits);
+    m_hasAddressableBitsNote = true;
+#endif
+}
+
+void
+DumpWriter::BuildProcessMetadataNote()
+{
+    // LLDB specifies the "process metadata" LC_NOTE as compact JSON whose
+    // thread entries correspond by position to the LC_THREAD commands.
+    m_processMetadata = "{\"threads\":[";
+    bool first = true;
+    for (const ThreadInfo* thread : m_crashInfo.Threads())
+    {
+        if (!first)
+        {
+            m_processMetadata.push_back(',');
+        }
+        first = false;
+        m_processMetadata.append("{\"thread_id\":");
+        m_processMetadata.append(std::to_string(thread->Tid()));
+        m_processMetadata.push_back('}');
+    }
+    m_processMetadata.append("]}");
+
+    m_processMetadataNote.cmd = LC_NOTE;
+    m_processMetadataNote.cmdsize = sizeof(note_command);
+    static_assert(sizeof(m_processMetadataNote.data_owner) == sizeof("process metadata") - 1);
+    memcpy(m_processMetadataNote.data_owner, "process metadata", sizeof(m_processMetadataNote.data_owner));
+    m_processMetadataNote.size = m_processMetadata.size();
 }
 
 void
@@ -190,6 +285,15 @@ DumpWriter::WriteHeader(uint64_t* pFileOffset)
         header.sizeofcmds += segment.cmdsize;
     }
 
+    if (m_hasAddressableBitsNote)
+    {
+        header.ncmds++;
+        header.sizeofcmds += m_addressableBitsNote.cmdsize;
+    }
+
+    header.ncmds++;
+    header.sizeofcmds += m_processMetadataNote.cmdsize;
+
     *pFileOffset = sizeof(mach_header_64) + header.sizeofcmds;
     
     TRACE("Macho header: magic %08x cputype %08x cpusubtype %08x filetype %08x ncmds %08x sizeofcmds %08x flags %08x reserved %08x\n",
@@ -209,7 +313,7 @@ DumpWriter::WriteHeader(uint64_t* pFileOffset)
 bool
 DumpWriter::WriteSegments()
 {
-    TRACE("Writing %" PRIu64 " memory regions to core file\n", m_segmentLoadCommands.size());
+    TRACE("Writing %zu memory regions to core file\n", m_segmentLoadCommands.size());
 
     // Read from target process and write memory regions to core
     uint64_t total = 0;

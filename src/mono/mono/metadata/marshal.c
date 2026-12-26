@@ -3353,22 +3353,6 @@ mono_marshal_set_callconv_from_modopt (MonoMethod *method, MonoMethodSignature *
 	}
 }
 
-static MonoArray*
-mono_marshal_get_callconvs_array_from_attribute (MonoCustomAttrEntry *attr, CattrNamedArg **arginfo)
-{
-	HANDLE_FUNCTION_ENTER ();
-
-	ERROR_DECL (error);
-	MonoArrayHandleOut typed_args_h = MONO_HANDLE_NEW (MonoArray, NULL);
-	MonoArrayHandleOut named_args_h = MONO_HANDLE_NEW (MonoArray, NULL);
-	mono_reflection_create_custom_attr_data_args (mono_defaults.corlib, attr->ctor, attr->data, attr->data_size, typed_args_h, named_args_h, arginfo, error);
-	if (!is_ok (error)) {
-		mono_error_cleanup (error);
-	}
-
-	HANDLE_FUNCTION_RETURN_OBJ (named_args_h);
-}
-
 static void
 mono_marshal_set_callconv_from_unmanaged_callconv_attribute (MonoMethod *method, MonoMethodSignature *csig, gboolean *skip_gc_trans /*out*/)
 {
@@ -3392,28 +3376,35 @@ mono_marshal_set_callconv_from_unmanaged_callconv_attribute (MonoMethod *method,
 		}
 	}
 
-	if (attr != NULL)
-	{
-		CattrNamedArg *arginfo;
-		MonoArray *named_args = mono_marshal_get_callconvs_array_from_attribute(attr, &arginfo);
-		if (named_args)
-		{
-			for (mono_array_size_t i = 0; i < mono_array_length_internal(named_args); ++i) {
-				CattrNamedArg *info = &arginfo[i];
-				g_assert(info->field);
-				if (strcmp(info->field->name, "CallConvs") != 0)
+	if (attr != NULL) {
+		/*
+		 * Decode the attribute without allocating managed objects: this runs in the AOT
+		 * compiler too, where that is not possible when cross-compiling (classes are laid out
+		 * for the target there, so a managed Type [] would not fit the allocation made for it).
+		 */
+		MonoDecodeCustomAttr *decoded_args = mono_reflection_create_custom_attr_data_args_noalloc (m_class_get_image (method->klass), attr->ctor, attr->data, attr->data_size, error);
+		if (!is_ok (error)) {
+			mono_error_cleanup (error);
+		} else {
+			for (int i = 0; i < decoded_args->named_args_num; ++i) {
+				CattrNamedArg *info = &decoded_args->named_args_info [i];
+				if (!info->field || strcmp (info->field->name, "CallConvs") != 0)
 					continue;
 
-				/* CallConvs is an array of types */
-				MonoArray *callconv_array = mono_array_get_internal(named_args, MonoArray *, i);
-				for (mono_array_size_t j = 0; j < mono_array_length_internal(callconv_array); ++j) {
-					MonoReflectionType *callconv_type = mono_array_get_internal(callconv_array, MonoReflectionType *, j);
-					mono_marshal_set_callconv_for_type(callconv_type->type, csig, skip_gc_trans);
+				/* CallConvs is an array of types, and may be null */
+				MonoCustomAttrValue *callconvs = decoded_args->named_args [i];
+				if (!callconvs)
+					continue;
+
+				MonoCustomAttrValueArray *callconv_array = callconvs->value.array;
+				for (int j = 0; j < callconv_array->len; ++j) {
+					MonoType *callconv_type = (MonoType *)callconv_array->values [j].value.primitive;
+					if (callconv_type)
+						mono_marshal_set_callconv_for_type (callconv_type, csig, skip_gc_trans);
 				}
 			}
 		}
-
-		g_free (arginfo);
+		mono_reflection_free_custom_attr_data_args_noalloc (decoded_args);
 	}
 
 	if (!cinfo->cached)
@@ -3474,7 +3465,7 @@ mono_marshal_set_callconv_from_unmanaged_callers_only_attribute (MonoMethod *met
 	}
 
 	if (attr != NULL) {
-		MonoDecodeCustomAttr *decoded_args = mono_reflection_create_custom_attr_data_args_noalloc (mono_defaults.corlib, attr->ctor, attr->data, attr->data_size, error);
+		MonoDecodeCustomAttr *decoded_args = mono_reflection_create_custom_attr_data_args_noalloc (m_class_get_image (method->klass), attr->ctor, attr->data, attr->data_size, error);
 		mono_error_assert_ok (error);
 		for (int i = 0; i < decoded_args->named_args_num; ++i) {
 			if (decoded_args->named_args_info [i].field && !strcmp (decoded_args->named_args_info [i].field->name, "CallConvs")) {
@@ -5447,14 +5438,12 @@ mono_marshal_get_unsafe_accessor_wrapper (MonoMethod *accessor_method, MonoUnsaf
 
 	get_marshal_cb ()->mb_skip_visibility (mb);
 
-	if (generic_wrapper || is_inflated) {
+	gboolean inflate_generic_data = generic_wrapper || is_inflated || mono_class_is_gtd (accessor_method->klass);
+	if (inflate_generic_data) {
 		// wrapper data will mention MonoClassField* and MonoMethod* that need to be inflated
 		get_marshal_cb ()->mb_inflate_wrapper_data (mb);
 	}
 
-	// if the wrapper will be inflated (either now by us, or when it's called, because it is
-	// generic), mark the wrapper data to be inflated, too
-	gboolean inflate_generic_data = accessor_method->is_generic || is_inflated;
 	get_marshal_cb ()->emit_unsafe_accessor_wrapper (mb, inflate_generic_data, accessor_method, sig, kind, member_name);
 
 	info = mono_wrapper_info_create (mb, WRAPPER_SUBTYPE_UNSAFE_ACCESSOR);

@@ -128,12 +128,6 @@ void CryptoNative_X509Destroy(X509* a)
     }
 }
 
-X509* CryptoNative_X509Duplicate(X509* x509)
-{
-    ERR_clear_error();
-    return X509_dup(x509);
-}
-
 X509* CryptoNative_PemReadX509FromBio(BIO* bio)
 {
     ERR_clear_error();
@@ -772,7 +766,7 @@ int32_t CryptoNative_X509StoreCtxResetForSignatureError(X509_STORE_CTX* storeCtx
         X509* last = sk_X509_value(chain, errorDepth);
 
         // If the last element is in the trust store we need to build a new trust store.
-        if (X509_STORE_CTX_get1_issuer(&root, storeCtx, last))
+        if (X509_STORE_CTX_get1_issuer(&root, storeCtx, last) == 1)
         {
             if (root == last)
             {
@@ -968,7 +962,7 @@ static X509VerifyStatusCode CheckOcspGetExpiry(OCSP_REQUEST* req,
             nonceCheck = 1;
         }
 
-        if (nonceCheck == 1 && OCSP_basic_verify(basicResp, untrusted, store, OCSP_TRUSTOTHER))
+        if (nonceCheck == 1 && OCSP_basic_verify(basicResp, untrusted, store, 0) == 1)
         {
             ASN1_GENERALIZEDTIME* thisupd = NULL;
             ASN1_GENERALIZEDTIME* nextupd = NULL;
@@ -977,7 +971,7 @@ static X509VerifyStatusCode CheckOcspGetExpiry(OCSP_REQUEST* req,
             {
                 time_t currentTime = time(NULL);
                 int nextUpdComparison = 0;
-#if defined(FEATURE_DISTRO_AGNOSTIC_SSL) && defined(TARGET_ARM) && defined(TARGET_LINUX)
+#if defined(FEATURE_DISTRO_AGNOSTIC_SSL) && defined(TARGET_ARM) && defined(TARGET_LINUX) && !defined(TARGET_ANDROID)
                 // If openssl uses 32-bit time_t and the current time doesn't fit in 32 bits,
                 // skip checking the status/nextupd, and fall through to return PAL_X509_V_ERR_UNABLE_TO_GET_CRL.
                 if (!g_libSslUses32BitTime || (currentTime >= INT_MIN && currentTime <= INT_MAX))
