@@ -20,6 +20,44 @@ function countChars(str) {
     return length;
 }
 
+const memoryTestImports = {
+    countChars,
+    echoString: (value) => value,
+    createBytes: (length) => {
+        const result = new Uint8Array(length);
+        for (let i = 0; i < length; i++) {
+            result[i] = i & 0xFF;
+        }
+        return result;
+    },
+    sumBytes: (value) => {
+        let sum = 0;
+        for (let i = 0; i < value.length; i++) {
+            sum += value[i];
+        }
+        return sum;
+    },
+    sumMemoryView: (view) => {
+        const copy = view.slice();
+        let sum = 0;
+        for (let i = 0; i < copy.length; i++) {
+            sum += copy[i];
+        }
+        return sum;
+    },
+    echoInt32Array: (value) => value,
+    echoDoubleArray: (value) => value,
+    createObject: (name, value) => ({ name, value }),
+    throwError: (message) => { throw new Error(message); },
+    delayedSum: async (a, b) => {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        return a + b;
+    },
+    callManagedExports: () => memoryTestCallManagedExports(),
+};
+
+let memoryTestCallManagedExports = () => "managed exports were not initialized";
+
 // Prepare base runtime parameters
 dotnet.withConfig({ appendElementOnExit: true, exitOnUnhandledError: true, logExitCode: true });
 
@@ -98,6 +136,44 @@ switch (testCase) {
             return defaultUri;
         });
         break;
+    case "NativeSymbolsDownload": {
+        const failure = params.get("failure");
+        const originalFetch = globalThis.fetch.bind(globalThis);
+        dotnet.withConfig({
+            enableDownloadRetry: true,
+            ignorePdbLoadErrors: params.get("ignorePdbLoadErrors") === "true"
+        }).withModuleConfig({ onConfigLoaded: config => {
+            config.resources.wasmSymbols = [{
+                name: params.get("symbolsName"),
+                hash: params.get("symbolsHash"),
+                cache: "force-cache"
+            }];
+            if (config.resources.wasmSymbols?.length !== 1 || !config.resources.jsModuleDiagnostics?.length) {
+                throw new Error("Expected emitted native symbols and a diagnostics module");
+            }
+            const symbols = config.resources.wasmSymbols[0];
+            if (symbols.cache !== "force-cache" || !symbols.hash?.startsWith("sha256-")) {
+                throw new Error("Expected fingerprinted native symbols with integrity");
+            }
+            globalThis.fetch = (input, options) => {
+                const url = input instanceof Request ? input.url : String(input);
+                if (url.includes(symbols.name)) {
+                    testOutput(`Native symbols fetch: ${options?.cache}`);
+                    if (failure === "not-found") {
+                        return Promise.resolve(new Response(null, { status: 404, statusText: "Not Found" }));
+                    }
+                    if (failure === "network") {
+                        return Promise.reject(new TypeError("Simulated native-symbol network failure"));
+                    }
+                    if (failure !== "none") {
+                        throw new Error(`Unknown native-symbol failure '${failure}'`);
+                    }
+                }
+                return originalFetch(input, options);
+            };
+        } });
+        break;
+    }
     case "OutErrOverrideWorks":
         dotnet.withModuleConfig({
             out: (message) => {
@@ -117,12 +193,50 @@ switch (testCase) {
             .withInterpreterPgo(true);
         break;
     case "DownloadThenInit":
+        let dtConfigLoadedCalled = false;
+        dotnet.withModuleConfig({
+            onConfigLoaded: () => {
+                dtConfigLoadedCalled = true;
+                testOutput("onConfigLoaded called");
+            }
+        });
         const originalFetch = globalThis.fetch;
         globalThis.fetch = (url, fetchArgs) => {
             testOutput("fetching " + url);
             return originalFetch(url, fetchArgs);
         };
         await dotnet.download();
+        if (dtConfigLoadedCalled) {
+            testOutput("onConfigLoaded was called during download");
+        }
+        testOutput("download finished");
+        break;
+    case "DownloadThenInitHttpCacheOnly":
+        let loadBootResourceCalled = false;
+        let hcConfigLoadedCalled = false;
+        dotnet.withResourceLoader((type, name, defaultUri, integrity, behavior) => {
+            testOutput("loadBootResource " + type + " " + name);
+            loadBootResourceCalled = true;
+            return defaultUri;
+        });
+        dotnet.withModuleConfig({
+            onConfigLoaded: () => {
+                hcConfigLoadedCalled = true;
+                testOutput("onConfigLoaded called");
+            }
+        });
+        const originalFetch3 = globalThis.fetch;
+        globalThis.fetch = (url, fetchArgs) => {
+            testOutput("fetching " + url);
+            return originalFetch3(url, fetchArgs);
+        };
+        await dotnet.download(true);
+        if (loadBootResourceCalled) {
+            testOutput("loadBootResource was called");
+        }
+        if (hcConfigLoadedCalled) {
+            testOutput("onConfigLoaded was called during download");
+        }
         testOutput("download finished");
         break;
     case "MaxParallelDownloads":
@@ -175,15 +289,34 @@ switch (testCase) {
         break;
     case "BrowserProfilerTest":
         break;
-    case "OverrideBootConfigName":
-        dotnet.withConfigSrc("boot.json");
-        break;
     case "MainWithArgs":
         dotnet.withApplicationArgumentsFromQuery();
         break;
+    case "BufferedAssetsTest":
+        const originalFetch4 = globalThis.fetch.bind(globalThis);
+        dotnet.withModuleConfig({
+            onConfigLoaded: (config) => {
+                const bufferedAssets = [
+                    ...config.resources.wasmNative,
+                    ...config.resources.coreAssembly,
+                    ...config.resources.assembly,
+                    ...(config.resources.corePdb ?? []),
+                    ...(config.resources.pdb ?? []),
+                    ...config.resources.wasmSymbols,
+                ];
+                for (const asset of bufferedAssets) {
+                    const url = new URL(asset.resolvedUrl ?? `./_framework/${asset.name}`, location.href);
+                    asset.buffer = originalFetch4(url).then(r => {
+                        if (!r.ok) throw new Error(`Failed to fetch buffered asset '${url}': ${r.status} ${r.statusText}`);
+                        return r.arrayBuffer();
+                    });
+                }
+            }
+        });
+        break;
 }
 
-const { setModuleImports, Module, getAssemblyExports, getConfig, INTERNAL } = await dotnet.create();
+const { setModuleImports, Module, getAssemblyExports, getConfig, INTERNAL, invokeLibraryInitializers } = await dotnet.create();
 const config = getConfig();
 const exports = await getAssemblyExports(config.mainAssemblyName);
 const assemblyExtension = Object.keys(config.resources.coreAssembly)[0].endsWith('.wasm') ? ".wasm" : ".dll";
@@ -213,7 +346,15 @@ try {
                         break;
                 }
 
-                await INTERNAL.loadLazyAssembly(`Json${lazyAssemblyExtension}`);
+                const firstJsonLoad = await INTERNAL.loadLazyAssembly(`Json${lazyAssemblyExtension}`);
+                testOutput(`firstJsonLoad=${firstJsonLoad}`);
+                if (params.get("loadLazyAssemblyTwice") === "true") {
+                    // Regression test: loading the same lazy assembly a second time must be an
+                    // idempotent no-op (returns false) and must not throw
+                    // "must be marked with 'BlazorWebAssemblyLazyLoad'".
+                    const secondJsonLoad = await INTERNAL.loadLazyAssembly(`Json${lazyAssemblyExtension}`);
+                    testOutput(`secondJsonLoad=${secondJsonLoad}`);
+                }
                 exports.LazyLoadingTest.Run();
                 await INTERNAL.loadLazyAssembly(`LazyLibrary${lazyAssemblyExtension}`);
                 const { LazyLibrary } = await getAssemblyExports("LazyLibrary");
@@ -226,6 +367,12 @@ try {
             }
             break;
         case "LibraryInitializerTest":
+            exit(0);
+            break;
+        case "InvokeLibraryInitializersTest":
+            await invokeLibraryInitializers("customHook", []);
+            testOutput(`customHookCalled=${globalThis.__customHookCalled === true}`);
+            testOutput(`resources.libraryInitializers.length=${config.resources.libraryInitializers.length}`);
             exit(0);
             break;
         case "ZipArchiveInteropTest":
@@ -242,6 +389,10 @@ try {
             break;
         case "DownloadResourceProgressTest":
         case "AssetIntegrity":
+            exit(0);
+            break;
+        case "NativeSymbolsDownload":
+            testOutput("Native symbols startup completed");
             exit(0);
             break;
         case "OutErrOverrideWorks":
@@ -269,14 +420,46 @@ try {
             exit(0);
             break;
         case "DownloadThenInit":
+        case "DownloadThenInitHttpCacheOnly":
+            testOutput("create finished");
+            exit(0);
+            break;
         case "MaxParallelDownloads":
             exit(0);
             break;
         case "AllocateLargeHeapThenInterop":
-            setModuleImports('main.js', {
-                countChars
-            });
-            exports.MemoryTest.Run();
+            setModuleImports('main.js', memoryTestImports);
+            memoryTestCallManagedExports = () => {
+                const errors = [];
+                const check = (condition, message) => {
+                    if (!condition) {
+                        errors.push(message);
+                    }
+                };
+
+                const bytes = new Uint8Array(64 * 1024);
+                let expected = 0;
+                for (let i = 0; i < bytes.length; i++) {
+                    bytes[i] = (i * 5) & 0xFF;
+                    expected += bytes[i];
+                }
+                check(exports.MemoryTest.SumBytesManaged(bytes) === expected, "SumBytesManaged returned a wrong sum");
+
+                const made = exports.MemoryTest.CreateBytesManaged(64 * 1024);
+                check(made.length === 64 * 1024, `CreateBytesManaged returned ${made.length} bytes`);
+                for (let i = 0; i < made.length; i++) {
+                    if (made[i] !== ((i * 3) & 0xFF)) {
+                        check(false, `CreateBytesManaged[${i}] is ${made[i]}`);
+                        break;
+                    }
+                }
+
+                const text = 'ě'.repeat(200000) + 'abc';
+                check(exports.MemoryTest.EchoStringManaged(text) === text, "EchoStringManaged returned a different string");
+
+                return errors.join('; ');
+            };
+            await exports.MemoryTest.RunAsync();
             exit(0);
             break;
         case "DevServer_UploadPattern":
@@ -360,10 +543,8 @@ try {
             exit(foundB && retB == 42 ? 0 : 1);
 
             break;
-        case "OverrideBootConfigName":
-            testOutput("ConfigSrc: " + Module.configSrc);
-            exports.OverrideBootConfigNameTest.Run();
-            exit(0);
+        case "BufferedAssetsTest":
+            await dotnet.runMainAndExit();
             break;
         default:
             console.error(`Unknown test case: ${testCase}`);

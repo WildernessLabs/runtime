@@ -401,7 +401,7 @@ BOOL TypeDesc::CanCastParam(TypeHandle fromParam, TypeHandle toParam, TypeHandle
         return TRUE;
 
         // Object parameters dont need an exact match but only inheritance, check for that
-    CorElementType fromParamCorType = fromParam.GetVerifierCorElementType();
+    CorElementType fromParamCorType = fromParam.GetInternalCorElementType();
     if (CorTypeInfo::IsObjRef(fromParamCorType))
     {
         return fromParam.CanCastTo(toParam, pVisited);
@@ -420,7 +420,7 @@ BOOL TypeDesc::CanCastParam(TypeHandle fromParam, TypeHandle toParam, TypeHandle
     }
     else if(CorTypeInfo::IsPrimitiveType(fromParamCorType))
     {
-        CorElementType toParamCorType = toParam.GetVerifierCorElementType();
+        CorElementType toParamCorType = toParam.GetInternalCorElementType();
         if(CorTypeInfo::IsPrimitiveType(toParamCorType))
         {
             if (GetNormalizedIntegralArrayElementType(toParamCorType) == GetNormalizedIntegralArrayElementType(fromParamCorType))
@@ -1007,8 +1007,8 @@ BOOL TypeVarTypeDesc::ConstrainedAsObjRef()
 {
     CONTRACTL
     {
-        NOTHROW;
-        GC_NOTRIGGER;
+        THROWS;
+        GC_TRIGGERS;
         MODE_ANY;
         PRECONDITION(ConstraintsLoaded(WhichConstraintsToLoad::TypeOrMethodVarsAndNonInterfacesOnly));
     }
@@ -1037,14 +1037,14 @@ BOOL TypeVarTypeDesc::ConstrainedAsObjRefHelper()
 {
     CONTRACTL
     {
-        NOTHROW;
-        GC_NOTRIGGER;
+        THROWS;
+        GC_TRIGGERS;
         MODE_ANY;
     }
     CONTRACTL_END;
 
     DWORD dwNumConstraints = 0;
-    TypeHandle* constraints = GetCachedConstraints(&dwNumConstraints, WhichConstraintsToLoad::TypeOrMethodVarsAndNonInterfacesOnly);
+    TypeHandle* constraints = GetConstraints(&dwNumConstraints, CLASS_DEPENDENCIES_LOADED, WhichConstraintsToLoad::TypeOrMethodVarsAndNonInterfacesOnly);
 
     for (DWORD i = 0; i < dwNumConstraints; i++)
     {
@@ -1079,10 +1079,9 @@ BOOL TypeVarTypeDesc::ConstrainedAsValueType()
 {
     CONTRACTL
     {
-        NOTHROW;
-        GC_NOTRIGGER;
+        THROWS;
+        GC_TRIGGERS;
         MODE_ANY;
-        PRECONDITION(ConstraintsLoaded(WhichConstraintsToLoad::TypeOrMethodVarsAndNonInterfacesOnly));
     }
     CONTRACTL_END;
 
@@ -1099,7 +1098,7 @@ BOOL TypeVarTypeDesc::ConstrainedAsValueType()
         return TRUE;
 
     DWORD dwNumConstraints = 0;
-    TypeHandle* constraints = GetCachedConstraints(&dwNumConstraints, WhichConstraintsToLoad::TypeOrMethodVarsAndNonInterfacesOnly);
+    TypeHandle* constraints = GetConstraints(&dwNumConstraints, CLASS_DEPENDENCIES_LOADED, WhichConstraintsToLoad::TypeOrMethodVarsAndNonInterfacesOnly);
 
     for (DWORD i = 0; i < dwNumConstraints; i++)
     {

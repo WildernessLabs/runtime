@@ -56,6 +56,7 @@ export DOTNET_ROOT="${RUNTIME_ROOT}/.dotnet"
   -p:TargetArchitecture=arm \
   -p:TargetOS=linux \
   -p:FeaturePerfTracing=false \
+  -p:TargetsNuttX=true \
   -p:RuntimeFlavor=Mono
 
 BIN_DLL="${RUNTIME_ROOT}/artifacts/bin/mono/linux.arm.${BUILD_CONFIG}/System.Private.CoreLib.dll"

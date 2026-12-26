@@ -10,6 +10,7 @@
 #include "pal_dynamicload.h"
 #include "pal_environment.h"
 #include "pal_errno.h"
+#include "pal_getosinfo.h"
 #include "pal_interfaceaddresses.h"
 #include "pal_io.h"
 #include "pal_iossupportversion.h"
@@ -60,9 +61,11 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_Stat)
     DllImportEntry(SystemNative_LStat)
     DllImportEntry(SystemNative_Open)
+    DllImportEntry(SystemNative_OpenAt)
     DllImportEntry(SystemNative_Close)
     DllImportEntry(SystemNative_Dup)
     DllImportEntry(SystemNative_Unlink)
+    DllImportEntry(SystemNative_UnlinkAt)
     DllImportEntry(SystemNative_IsMemfdSupported)
     DllImportEntry(SystemNative_MemfdCreate)
     DllImportEntry(SystemNative_ShmOpen)
@@ -70,6 +73,7 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_ReadDir)
     DllImportEntry(SystemNative_OpenDir)
     DllImportEntry(SystemNative_CloseDir)
+    DllImportEntry(SystemNative_IsAtomicNonInheritablePipeCreationSupported)
     DllImportEntry(SystemNative_Pipe)
     DllImportEntry(SystemNative_FcntlSetFD)
     DllImportEntry(SystemNative_FcntlGetFD)
@@ -79,6 +83,7 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_FcntlSetIsNonBlocking)
     DllImportEntry(SystemNative_FcntlGetIsNonBlocking)
     DllImportEntry(SystemNative_MkDir)
+    DllImportEntry(SystemNative_MkDirAt)
     DllImportEntry(SystemNative_ChMod)
     DllImportEntry(SystemNative_FChMod)
     DllImportEntry(SystemNative_FSync)
@@ -194,6 +199,7 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_TryChangeSocketEventRegistration)
     DllImportEntry(SystemNative_WaitForSocketEvents)
     DllImportEntry(SystemNative_GetWasiSocketDescriptor)
+    DllImportEntry(SystemNative_WasiSubscribeSocketPollable)
     DllImportEntry(SystemNative_PlatformSupportsDualModeIPv4PacketInfo)
     DllImportEntry(SystemNative_GetDomainSocketSizes)
     DllImportEntry(SystemNative_GetMaximumAddressSize)
@@ -249,6 +255,11 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_LowLevelMonitor_Wait)
     DllImportEntry(SystemNative_LowLevelMonitor_TimedWait)
     DllImportEntry(SystemNative_LowLevelMonitor_Signal_Release)
+#if !defined(TARGET_WASI)
+    DllImportEntry(SystemNative_LowLevelFutex_WaitOnAddress)
+    DllImportEntry(SystemNative_LowLevelFutex_WaitOnAddressTimeout)
+    DllImportEntry(SystemNative_LowLevelFutex_WakeByAddressSingle)
+#endif
     DllImportEntry(SystemNative_LoadLibrary)
     DllImportEntry(SystemNative_GetLoadLibraryError)
     DllImportEntry(SystemNative_GetProcAddress)
@@ -278,12 +289,15 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_PWrite)
     DllImportEntry(SystemNative_PReadV)
     DllImportEntry(SystemNative_PWriteV)
+    DllImportEntry(SystemNative_ReadV)
+    DllImportEntry(SystemNative_WriteV)
     DllImportEntry(SystemNative_CreateThread)
     DllImportEntry(SystemNative_EnablePosixSignalHandling)
     DllImportEntry(SystemNative_DisablePosixSignalHandling)
     DllImportEntry(SystemNative_HandleNonCanceledPosixSignal)
     DllImportEntry(SystemNative_SetPosixSignalHandler)
     DllImportEntry(SystemNative_GetPlatformSignalNumber)
+    DllImportEntry(SystemNative_GetPlatformSIGSTOP)
     DllImportEntry(SystemNative_GetGroups)
     DllImportEntry(SystemNative_GetEnv)
     DllImportEntry(SystemNative_GetEnviron)
@@ -301,6 +315,7 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_LowLevelCrossProcessMutex_IsAbandoned)
     DllImportEntry(SystemNative_LowLevelCrossProcessMutex_SetAbandoned)
     DllImportEntry(SystemNative_Select)
+    DllImportEntry(SystemNative_GetNextAreaInfo)
 };
 
 EXTERN_C const void* SystemResolveDllImport(const char* name);

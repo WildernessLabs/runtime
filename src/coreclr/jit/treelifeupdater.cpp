@@ -17,6 +17,7 @@ TreeLifeUpdater<ForCodeGen>::TreeLifeUpdater(Compiler* m_compiler)
     , oldStackPtrsLife(VarSetOps::MakeEmpty(m_compiler))
 #endif // DEBUG
 {
+    m_compiler->compCurLifeTree = nullptr;
 }
 
 //------------------------------------------------------------------------
@@ -182,6 +183,7 @@ void TreeLifeUpdater<ForCodeGen>::UpdateLifeVar(GenTree* tree, GenTreeLclVarComm
             }
         }
 
+#if HAS_FIXED_REGISTER_SET
         if (ForCodeGen && ((lclVarTree->gtFlags & GTF_SPILL) != 0))
         {
             m_compiler->codeGen->genSpillVar(tree);
@@ -195,6 +197,7 @@ void TreeLifeUpdater<ForCodeGen>::UpdateLifeVar(GenTree* tree, GenTreeLclVarComm
                 }
             }
         }
+#endif // HAS_FIXED_REGISTER_SET
     }
     else if (varDsc->lvPromoted)
     {
